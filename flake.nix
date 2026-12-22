@@ -3,6 +3,8 @@
 
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
+    # Match the release used by the Atlantis guest.
+    nixpkgs-atlantis.url = "github:NixOS/nixpkgs/ab5c18fdedfc8f9bbc9d773f10a540790e2787a7";
     # Comin and System Manager build against homelab's stable release.
     nixpkgs-stable.url = "github:NixOS/nixpkgs/nixos-26.05";
     comin = {
@@ -15,7 +17,7 @@
     };
   };
 
-  outputs = { self, nixpkgs, nixpkgs-stable, comin, system-manager }:
+  outputs = { self, nixpkgs, nixpkgs-atlantis, nixpkgs-stable, comin, system-manager }:
     let
       pkgs = nixpkgs.legacyPackages.x86_64-linux;
       netdataPkgs = import nixpkgs-stable {
@@ -37,6 +39,7 @@
 
       packages.x86_64-linux = {
         coreos-installer = nixpkgs-stable.legacyPackages.x86_64-linux.callPackage ./pkgs/coreos-installer.nix { };
+        atlantis = nixpkgs-atlantis.legacyPackages.x86_64-linux.callPackage ./pkgs/atlantis { };
         gitea = pkgs.callPackage ./pkgs/gitea { };
         comin = cominFor "x86_64-linux";
         system-manager = systemManagerFor "x86_64-linux";

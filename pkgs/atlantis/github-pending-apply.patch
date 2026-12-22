@@ -1,0 +1,98 @@
+diff --git a/cmd/server.go b/cmd/server.go
+index f1a16dd..0675834 100644
+--- a/cmd/server.go
++++ b/cmd/server.go
+@@ -619 +619 @@ var boolFlags = map[string]boolFlag{
+-		description:  "Set apply job status as pending when there are planned changes that haven't been applied yet. Currently only supported for GitLab.",
++		description:  "Set apply pending before planning on GitHub or when changes remain on GitLab.",
+diff --git a/server/events/plan_command_runner.go b/server/events/plan_command_runner.go
+index 3dd67ac..b87cdb0 100644
+--- a/server/events/plan_command_runner.go
++++ b/server/events/plan_command_runner.go
+@@ -168 +168,3 @@ func (p *PlanCommandRunner) runAutoplan(ctx *command.Context) {
+-	p.updatePendingCommitStatus(ctx, command.Plan)
++	if !p.beginPlan(ctx, AutoplanCommand{}) {
++		return
++	}
+@@ -310,2 +312,2 @@ func (p *PlanCommandRunner) run(ctx *command.Context, cmd *CommentCommand) {
+-	if len(projectCmds) > 0 {
+-		p.updatePendingCommitStatus(ctx, command.Plan)
++	if len(projectCmds) > 0 && !p.beginPlan(ctx, cmd) {
++		return
+@@ -416 +418,10 @@ func (p *PlanCommandRunner) ShouldSkipPreWorkflowHooks(ctx *command.Context, cmd
+-func (p *PlanCommandRunner) updatePendingCommitStatus(ctx *command.Context, commandName command.Name) {
++func (p *PlanCommandRunner) beginPlan(ctx *command.Context, cmd PullCommand) bool {
++	// A targeted plan can follow a successful zero-project plan on the same SHA.
++	// Invalidate that apply before replacing any plans or executing new ones.
++	if p.PendingApplyStatus && ctx.Pull.BaseRepo.VCSHost.Type == models.Github {
++		if err := p.commitStatusUpdater.UpdateCombined(ctx.Log, ctx.Pull.BaseRepo, ctx.Pull, models.PendingCommitStatus, command.Apply); err != nil {
++			ctx.Log.Err("unable to invalidate apply status: %s", err)
++			p.pullUpdater.updatePull(ctx, cmd, command.Result{Error: err})
++			return false
++		}
++	}
+@@ -419 +430 @@ func (p *PlanCommandRunner) updatePendingCommitStatus(ctx *command.Context, comm
+-		return
++		return true
+@@ -421 +432 @@ func (p *PlanCommandRunner) updatePendingCommitStatus(ctx *command.Context, comm
+-	if err := p.commitStatusUpdater.UpdateCombined(ctx.Log, ctx.Pull.BaseRepo, ctx.Pull, models.PendingCommitStatus, commandName); err != nil {
++	if err := p.commitStatusUpdater.UpdateCombined(ctx.Log, ctx.Pull.BaseRepo, ctx.Pull, models.PendingCommitStatus, command.Plan); err != nil {
+@@ -423,0 +435 @@ func (p *PlanCommandRunner) updatePendingCommitStatus(ctx *command.Context, comm
++	return true
+@@ -451,5 +463,2 @@ func (p *PlanCommandRunner) updateCommitStatus(ctx *command.Context, pullStatus
+-			// When there are planned changes that haven't been applied yet:
+-			// - GitLab: Set status to pending if PendingApplyStatus is enabled
+-			//           This prevents MR merging until all applies complete
+-			// - Other VCS: Leave status unchanged (existing behavior)
+-			if ctx.Pull.BaseRepo.VCSHost.Type == models.Gitlab && p.PendingApplyStatus {
++			host := ctx.Pull.BaseRepo.VCSHost.Type
++			if p.PendingApplyStatus && (host == models.Gitlab || host == models.Github) {
+@@ -460 +468,0 @@ func (p *PlanCommandRunner) updateCommitStatus(ctx *command.Context, pullStatus
+-					// If a VCS uses this flag other than Gitlab, we log the warning to the user
+@@ -463 +470,0 @@ func (p *PlanCommandRunner) updateCommitStatus(ctx *command.Context, pullStatus
+-				// Otherwise, status remains SuccessCommitStatus (no update needed)
+diff --git a/server/events/plan_command_runner_test.go b/server/events/plan_command_runner_test.go
+index a2ed135..d41ea08 100644
+--- a/server/events/plan_command_runner_test.go
++++ b/server/events/plan_command_runner_test.go
+@@ -997,0 +998 @@ func TestPlanCommandRunner_PendingApplyStatus(t *testing.T) {
++		RejectPending          bool
+@@ -1035 +1036 @@ func TestPlanCommandRunner_PendingApplyStatus(t *testing.T) {
+-			Description:      "GitHub with flag enabled should NOT update apply status (default behavior)",
++			Description:      "GitHub invalidates a previous green apply when a project is planned",
+@@ -1045 +1046,22 @@ func TestPlanCommandRunner_PendingApplyStatus(t *testing.T) {
+-			ExpShouldUpdateStatus: false,
++			ExpShouldUpdateStatus:  true,
++			ExpApplyStatus:         models.PendingCommitStatus,
++			ExpVCSApplyStatusTotal: 1,
++		},
++		{
++			Description:      "GitHub refuses to run a project if the previous apply cannot be invalidated",
++			VCSType:          models.Github,
++			PendingApplyFlag: true,
++			RejectPending:    true,
++		},
++		{
++			Description:      "GitHub clears pending on a no-change plan",
++			VCSType:          models.Github,
++			PendingApplyFlag: true,
++			ProjectResults: []command.ProjectCommandOutput{
++				{PlanSuccess: &models.PlanSuccess{TerraformOutput: "No changes. Infrastructure is up-to-date."}},
++			},
++			ExpShouldUpdateStatus:  true,
++			ExpApplyStatus:         models.SuccessCommitStatus,
++			ExpVCSApplyStatusTotal: 1,
++			ExpVCSApplyStatusSucc:  1,
++			ExpVCSApplyNoChanges:   1,
+@@ -1125,0 +1148,6 @@ func TestPlanCommandRunner_PendingApplyStatus(t *testing.T) {
++			if c.RejectPending {
++				When(commitUpdater.UpdateCombined(ctx.Log, repo, modelPull, models.PendingCommitStatus, command.Apply)).ThenReturn(errors.New("status refused"))
++				planCommandRunner.Run(ctx, cmd)
++				projectCommandRunner.VerifyWasCalled(Never()).Plan(Any[command.ProjectContext]())
++				return
++			}
+@@ -1129,0 +1158,4 @@ func TestPlanCommandRunner_PendingApplyStatus(t *testing.T) {
++			if c.VCSType == models.Github && c.PendingApplyFlag {
++				commitUpdater.VerifyWasCalledOnce().UpdateCombined(ctx.Log, repo, modelPull, models.PendingCommitStatus, command.Apply)
++			}
++
