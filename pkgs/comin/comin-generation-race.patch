@@ -1,177 +1,6 @@
-diff --git a/internal/manager/generation_race_test.go b/internal/manager/generation_race_test.go
-new file mode 100644
-index 0000000..fa584ed
---- /dev/null
-+++ b/internal/manager/generation_race_test.go
-@@ -0,0 +1,105 @@
-+package manager
-+
-+import (
-+	"context"
-+	"io"
-+	"testing"
-+	"time"
-+
-+	"github.com/nlewo/comin/internal/broker"
-+	"github.com/nlewo/comin/internal/builder"
-+	"github.com/nlewo/comin/internal/deployer"
-+	"github.com/nlewo/comin/internal/fetcher"
-+	"github.com/nlewo/comin/internal/prometheus"
-+	"github.com/nlewo/comin/internal/scheduler"
-+	"github.com/nlewo/comin/internal/store"
-+	"github.com/nlewo/comin/internal/utils"
-+	"github.com/nlewo/comin/pkg/protobuf"
-+	"github.com/stretchr/testify/assert"
-+)
-+
-+type generationRaceExecutor struct {
-+	evalStarted  chan string
-+	evalFinished chan struct{}
-+	buildStarted chan struct{}
-+}
-+
-+func (generationRaceExecutor) ReadMachineId() (string, error) { return "", nil }
-+func (generationRaceExecutor) NeedToReboot(_, _ string) bool  { return false }
-+func (generationRaceExecutor) IsStorePathExist(string) bool   { return false }
-+func (generationRaceExecutor) Deploy(context.Context, string, string, []string, io.WriteCloser, io.WriteCloser) (bool, string, error) {
-+	return false, "", nil
-+}
-+func (e generationRaceExecutor) Eval(ctx context.Context, source *protobuf.Source, _, _ io.WriteCloser) (string, string, string, error) {
-+	select {
-+	case e.evalStarted <- source.GetGit().SelectedCommitId:
-+	case <-ctx.Done():
-+		return "", "", "", ctx.Err()
-+	}
-+	select {
-+	case <-e.evalFinished:
-+		return "drv-path", "out-path", "", nil
-+	case <-ctx.Done():
-+		return "", "", "", ctx.Err()
-+	}
-+}
-+func (e generationRaceExecutor) Build(ctx context.Context, _ string, _, _ io.WriteCloser) error {
-+	e.buildStarted <- struct{}{}
-+	<-ctx.Done()
-+	return ctx.Err()
-+}
-+
-+func TestManagerStopsBuildBeforeCreatingFetchedGeneration(t *testing.T) {
-+	repo := utils.NewRepositoryMock()
-+	tmp := t.TempDir()
-+	bk := broker.New()
-+	bk.Start()
-+	f := fetcher.NewGitFetcher(repo, bk)
-+	f.Start(t.Context())
-+	s, err := store.New(bk, tmp+"/state.json", tmp+"/gcroots", 1, 1, 1)
-+	assert.NoError(t, err)
-+	mock := generationRaceExecutor{
-+		evalStarted:  make(chan string, 2),
-+		evalFinished: make(chan struct{}, 1),
-+		buildStarted: make(chan struct{}, 1),
-+	}
-+	b := builder.New(s, mock, bk, "repoPath", "", "", "my-machine", false, 2*time.Second, 2*time.Second, 0, 30*time.Second, "")
-+	defer b.Stop()
-+	d := deployer.New(s, func(context.Context, string, string, []string, io.WriteCloser, io.WriteCloser) (bool, string, error) {
-+		return false, "", nil
-+	}, nil, "", bk)
-+	bc := NewConfirmer(bk, Without, 0, "")
-+	bc.Start()
-+	dc := NewConfirmer(bk, Without, 0, "")
-+	dc.Start()
-+	m := New(s, prometheus.New(), scheduler.New(), f, b, d, "", "", mock, bc, dc, bk, emptyConfigurationOperations)
-+	go m.Run(t.Context())
-+
-+	f.TriggerFetch([]string{"remote"})
-+	repo.RsCh <- &protobuf.GitRepositoryStatus{SelectedCommitId: "first"}
-+	select {
-+	case commit := <-mock.evalStarted:
-+		assert.Equal(t, "first", commit)
-+	case <-time.After(5 * time.Second):
-+		t.Fatal("first evaluation did not start")
-+	}
-+	mock.evalFinished <- struct{}{}
-+	select {
-+	case <-mock.buildStarted:
-+	case <-time.After(5 * time.Second):
-+		t.Fatal("first build did not start")
-+	}
-+
-+	f.TriggerFetch([]string{"remote"})
-+	repo.RsCh <- &protobuf.GitRepositoryStatus{SelectedCommitId: "second"}
-+	select {
-+	case commit := <-mock.evalStarted:
-+		assert.Equal(t, "second", commit)
-+	case <-time.After(5 * time.Second):
-+		t.Fatal("second evaluation did not start after stopping the first build")
-+	}
-+	state := b.State()
-+	assert.Equal(t, "second", state.Generation.Source.GetGit().SelectedCommitId)
-+	assert.Equal(t, store.Evaluating.String(), state.Generation.EvalStatus)
-+	assert.True(t, state.IsEvaluating.GetValue())
-+}
-diff --git a/internal/manager/manager.go b/internal/manager/manager.go
-index e6bc1ef..5ed251e 100644
---- a/internal/manager/manager.go
-+++ b/internal/manager/manager.go
-@@ -173,1 +173,2 @@
--						logrus.Infof("manager: a generation is evaluating for commit %s", rs.SelectedCommitId)
-+						logrus.Infof("manager: a generation is evaluating for commit %s", rs.SelectedCommitId)
-+						m.Builder.Stop()
-diff --git a/internal/deployer/deployer.go b/internal/deployer/deployer.go
---- a/internal/deployer/deployer.go
-+++ b/internal/deployer/deployer.go
-@@ -171,3 +171,7 @@
--	previous := d.previousDeployment.Load()
--	if previous == nil {
--		logrus.Infof("deployer: no previous deployment found for generation %s", generation.Uuid)
-+	d.mu.Lock()
-+	defer d.mu.Unlock()
-+	return d.isAlreadyDeployed(generation, operation)
-+}
-+
-+func (d *Deployer) isAlreadyDeployed(generation *protobuf.Generation, operation string) bool {
-+	if d.isDeploying.Load() || d.GenerationToDeploy != nil {
-@@ -176,2 +180,3 @@
--	if generation.OutPath != previous.Generation.OutPath {
--		logrus.Infof("deployer: out path %s differs from previous out path %s for generation %s", generation.OutPath, previous.Generation.OutPath, generation.Uuid)
-+	latest := d.deployment.Load()
-+	if latest == nil {
-+		logrus.Infof("deployer: no latest deployment found for generation %s", generation.Uuid)
-@@ -180,2 +185 @@
--	if previous.Operation != operation {
--		logrus.Infof("deployer: operation %s differs from previous operation %s for generation %s", operation, previous.Operation, generation.Uuid)
-+	if latest.Status != store.StatusToString(store.Done) {
-@@ -183,0 +188,8 @@
-+	if generation.OutPath != latest.Generation.OutPath {
-+		logrus.Infof("deployer: out path %s differs from latest out path %s for generation %s", generation.OutPath, latest.Generation.OutPath, generation.Uuid)
-+		return false
-+	}
-+	if latest.Operation != operation {
-+		logrus.Infof("deployer: operation %s differs from latest operation %s for generation %s", operation, latest.Operation, generation.Uuid)
-+		return false
-+	}
-@@ -201 +213,2 @@
--	if force || !d.IsAlreadyDeployed(generation, operation) {
-+	if force || !d.isAlreadyDeployed(generation, operation) {
-+		pending := d.GenerationToDeploy != nil
-@@ -204,0 +218,3 @@
-+		if pending {
-+			return
-+		}
-@@ -228,0 +245,2 @@
-+			reason := d.Reason
-+			d.isDeploying.Store(true)
-@@ -233 +251 @@
--			dpl := d.store.NewDeployment(g, operationSubmitted, d.Reason, booted, current)
-+			dpl := d.store.NewDeployment(g, operationSubmitted, reason, booted, current)
-@@ -238 +255,0 @@
--			d.isDeploying.Store(true)
-@@ -273,0 +291 @@
-+			d.mu.Lock()
-@@ -275,0 +294 @@
-+			d.mu.Unlock()
 diff --git a/internal/deployer/current_deployment_test.go b/internal/deployer/current_deployment_test.go
 new file mode 100644
+index 0000000..954999a
 --- /dev/null
 +++ b/internal/deployer/current_deployment_test.go
 @@ -0,0 +1,106 @@
@@ -281,8 +110,47 @@ new file mode 100644
 +		})
 +	}
 +}
+diff --git a/internal/deployer/deployer.go b/internal/deployer/deployer.go
+index 6d5abd1..08ba772 100644
+--- a/internal/deployer/deployer.go
++++ b/internal/deployer/deployer.go
+@@ -163,0 +164,9 @@ func (d *Deployer) IsAlreadyDeployed(generation *protobuf.Generation, operation
++	d.mu.Lock()
++	defer d.mu.Unlock()
++	return d.isAlreadyDeployed(generation, operation)
++}
++
++func (d *Deployer) isAlreadyDeployed(generation *protobuf.Generation, operation string) bool {
++	if d.isDeploying.Load() || d.GenerationToDeploy != nil {
++		return false
++	}
+@@ -168,0 +178,3 @@ func (d *Deployer) IsAlreadyDeployed(generation *protobuf.Generation, operation
++	if previous.Status != store.StatusToString(store.Done) {
++		return false
++	}
+@@ -194 +206,2 @@ func (d *Deployer) Submit(generation *protobuf.Generation, operation string, for
+-	if force || !d.IsAlreadyDeployed(generation, operation) {
++	if force || !d.isAlreadyDeployed(generation, operation) {
++		pending := d.GenerationToDeploy != nil
+@@ -197,0 +211,3 @@ func (d *Deployer) Submit(generation *protobuf.Generation, operation string, for
++		if pending {
++			return
++		}
+@@ -221,0 +238,2 @@ func (d *Deployer) Run(ctx context.Context) {
++			reason := d.Reason
++			d.isDeploying.Store(true)
+@@ -226 +244 @@ func (d *Deployer) Run(ctx context.Context) {
+-			dpl := d.store.NewDeployment(g, operationSubmitted, d.Reason, booted, current)
++			dpl := d.store.NewDeployment(g, operationSubmitted, reason, booted, current)
+@@ -230 +247,0 @@ func (d *Deployer) Run(ctx context.Context) {
+-			d.isDeploying.Store(true)
+@@ -265,0 +283 @@ func (d *Deployer) Run(ctx context.Context) {
++			d.mu.Lock()
+@@ -267,0 +286 @@ func (d *Deployer) Run(ctx context.Context) {
++			d.mu.Unlock()
 diff --git a/internal/deployer/queued_deployment_test.go b/internal/deployer/queued_deployment_test.go
 new file mode 100644
+index 0000000..e3b56f1
 --- /dev/null
 +++ b/internal/deployer/queued_deployment_test.go
 @@ -0,0 +1,104 @@
@@ -390,3 +258,120 @@ new file mode 100644
 +		}
 +	}
 +}
+diff --git a/internal/manager/generation_race_test.go b/internal/manager/generation_race_test.go
+new file mode 100644
+index 0000000..3ac1226
+--- /dev/null
++++ b/internal/manager/generation_race_test.go
+@@ -0,0 +1,105 @@
++package manager
++
++import (
++	"context"
++	"io"
++	"testing"
++	"time"
++
++	"github.com/nlewo/comin/internal/broker"
++	"github.com/nlewo/comin/internal/builder"
++	"github.com/nlewo/comin/internal/deployer"
++	"github.com/nlewo/comin/internal/fetcher"
++	"github.com/nlewo/comin/internal/prometheus"
++	"github.com/nlewo/comin/internal/scheduler"
++	"github.com/nlewo/comin/internal/store"
++	"github.com/nlewo/comin/internal/utils"
++	"github.com/nlewo/comin/pkg/protobuf"
++	"github.com/stretchr/testify/assert"
++)
++
++type generationRaceExecutor struct {
++	evalStarted  chan string
++	evalFinished chan struct{}
++	buildStarted chan struct{}
++}
++
++func (generationRaceExecutor) ReadMachineId() (string, error) { return "", nil }
++func (generationRaceExecutor) NeedToReboot(_, _ string) bool  { return false }
++func (generationRaceExecutor) IsStorePathExist(string) bool   { return false }
++func (generationRaceExecutor) Deploy(context.Context, string, string, []string, io.WriteCloser, io.WriteCloser) (bool, string, error) {
++	return false, "", nil
++}
++func (e generationRaceExecutor) Eval(ctx context.Context, source *protobuf.Source, _, _ io.WriteCloser) (string, string, string, error) {
++	select {
++	case e.evalStarted <- source.GetGit().SelectedCommitId:
++	case <-ctx.Done():
++		return "", "", "", ctx.Err()
++	}
++	select {
++	case <-e.evalFinished:
++		return "drv-path", "out-path", "", nil
++	case <-ctx.Done():
++		return "", "", "", ctx.Err()
++	}
++}
++func (e generationRaceExecutor) Build(ctx context.Context, _ string, _, _ io.WriteCloser) error {
++	e.buildStarted <- struct{}{}
++	<-ctx.Done()
++	return ctx.Err()
++}
++
++func TestManagerStopsBuildBeforeCreatingFetchedGeneration(t *testing.T) {
++	repo := utils.NewRepositoryMock()
++	tmp := t.TempDir()
++	bk := broker.New()
++	bk.Start()
++	f := fetcher.NewGitFetcher(repo, bk)
++	f.Start(t.Context())
++	s, err := store.New(bk, tmp+"/state.json", tmp+"/gcroots", 1, 1, 1)
++	assert.NoError(t, err)
++	mock := generationRaceExecutor{
++		evalStarted:  make(chan string, 2),
++		evalFinished: make(chan struct{}, 1),
++		buildStarted: make(chan struct{}, 1),
++	}
++	b := builder.New(s, mock, bk, "repoPath", "", "", "my-machine", false, 2*time.Second, 2*time.Second, 0, 30*time.Second, "")
++	defer b.Stop()
++	d := deployer.New(s, func(context.Context, string, string, []string, io.WriteCloser, io.WriteCloser) (bool, string, error) {
++		return false, "", nil
++	}, nil, "", bk)
++	bc := NewConfirmer(bk, Without, 0, "")
++	bc.Start()
++	dc := NewConfirmer(bk, Without, 0, "")
++	dc.Start()
++	m := New(s, prometheus.New(), scheduler.New(), f, b, d, "", "", mock, bc, dc, bk, emptyConfigurationOperations)
++	go m.Run(t.Context())
++
++	f.TriggerFetch([]string{"remote"})
++	repo.RsCh <- &protobuf.GitRepositoryStatus{SelectedCommitId: "first"}
++	select {
++	case commit := <-mock.evalStarted:
++		assert.Equal(t, "first", commit)
++	case <-time.After(5 * time.Second):
++		t.Fatal("first evaluation did not start")
++	}
++	mock.evalFinished <- struct{}{}
++	select {
++	case <-mock.buildStarted:
++	case <-time.After(5 * time.Second):
++		t.Fatal("first build did not start")
++	}
++
++	f.TriggerFetch([]string{"remote"})
++	repo.RsCh <- &protobuf.GitRepositoryStatus{SelectedCommitId: "second"}
++	select {
++	case commit := <-mock.evalStarted:
++		assert.Equal(t, "second", commit)
++	case <-time.After(5 * time.Second):
++		t.Fatal("second evaluation did not start after stopping the first build")
++	}
++	state := b.State()
++	assert.Equal(t, "second", state.Generation.Source.GetGit().SelectedCommitId)
++	assert.Equal(t, store.Evaluating.String(), state.Generation.EvalStatus)
++	assert.True(t, state.IsEvaluating.GetValue())
++}
+diff --git a/internal/manager/manager.go b/internal/manager/manager.go
+index 680da0f..3fd8fa7 100644
+--- a/internal/manager/manager.go
++++ b/internal/manager/manager.go
+@@ -184,0 +185 @@ func (m *Manager) FetchAndBuild(ctx context.Context) {
++						m.Builder.Stop()
