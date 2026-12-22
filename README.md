@@ -5,7 +5,7 @@ Cached builds of upstream packages exposed as a Nix flake. Each patch stays here
 | Package | Base | Fix | Retire when |
 |---|---|---|---|
 | `atlantis` | nixpkgs, x86_64 | `--pending-apply-status` clears stale GitHub success before a project plan | upstream invalidates the previous GitHub apply before replanning |
-| `gitea` | nixpkgs | opt-in `RETRY_PACKAGE_DELIVERIES` keeps failed package-event webhooks queued | upstream Gitea retries package-event deliveries |
+| `gitea` | nixpkgs, unpatched | Gitea 28.x, which nixos-26.05 does not ship; a running 28.x database cannot move back to 1.x | the stable channel carries 28.x |
 | `comin` | nixos-26.05, x86_64 and aarch64 | protect active builds and queued rollbacks | upstream preserves in-flight generations and compares completed deployments |
 | `system-manager` (overlay) | nixos-26.05 | failed service or Userborn restarts fail activation | upstream activation reports those failures |
 | `gitea-runner` | Gitea's official static binary, not built | the 6.x runner, which nixpkgs does not ship yet | nixpkgs carries the 6.x line |
