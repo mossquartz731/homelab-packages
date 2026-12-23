@@ -6,7 +6,7 @@ Cached builds of upstream packages exposed as a Nix flake. Each patch stays here
 |---|---|---|---|
 | `atlantis` | nixpkgs, x86_64 | `--pending-apply-status` clears stale GitHub success before a project plan | upstream invalidates the previous GitHub apply before replanning |
 | `atlantis` | GitHub, approved PRs | A repository owner’s explicit `apply -p` can proceed before CI passes. Other callers see the blocking checks and their states. Plan checks, policy checks and merge protection remain in force. | upstream supports [owner-aware apply](https://github.com/runatlantis/atlantis/issues/4116) and [named blockers](https://github.com/runatlantis/atlantis/issues/7315) |
-| `gitea` | nixpkgs, unpatched | Gitea 28.x, which nixos-26.05 does not ship; a running 28.x database cannot move back to 1.x | the stable channel carries 28.x |
+| `gitea` | nixpkgs, unpatched | Gitea 28.5.0 and its security fixes, which nixos-26.05 does not ship yet | the stable channel carries 28.5.0 or newer |
 | `comin` | nixos-26.05, x86_64 and aarch64 | protect active builds and queued rollbacks | upstream preserves in-flight generations and compares completed deployments |
 | `system-manager` (overlay) | nixos-26.05 | failed service or Userborn restarts fail activation | upstream activation reports those failures |
 | `gitea-runner` | Gitea's official static binary, not built | the 6.x runner, which nixpkgs does not ship yet | nixpkgs carries the 6.x line |
