@@ -5,7 +5,7 @@ Cached builds of upstream packages exposed as a Nix flake. Each patch stays here
 | Package | Base | Fix | Retire when |
 |---|---|---|---|
 | `atlantis` | nixpkgs, x86_64 | `--pending-apply-status` clears stale GitHub success before a project plan | upstream invalidates the previous GitHub apply before replanning |
-| `atlantis` | GitHub, approved PRs | A repository owner’s explicit `apply -p` can proceed before CI passes. Other callers see the blocking checks and their states. Plan checks, policy checks and merge protection remain in force. | upstream supports [owner-aware apply](https://github.com/runatlantis/atlantis/issues/4116) and [named blockers](https://github.com/runatlantis/atlantis/issues/7315) |
+| `atlantis` | GitHub, approved PRs | Once GitHub's review rules count the PR as approved, an explicit `apply -p` comment can proceed before CI passes, whoever writes it. An unapproved or conflicting PR is refused, and a refusal names the review, state or checks that block it. Plan checks, policy checks and merge protection remain in force. | upstream lets an approved PR apply while required checks are outstanding ([related request](https://github.com/runatlantis/atlantis/issues/4116)) and supports [named blockers](https://github.com/runatlantis/atlantis/issues/7315) |
 | `gitea` | nixpkgs, unpatched | Gitea 28.x, which nixos-26.05 does not ship; a running 28.x database cannot move back to 1.x | the stable channel carries 28.x |
 | `comin` | nixos-26.05, x86_64 and aarch64 | protect active builds and queued rollbacks | upstream preserves in-flight generations and compares completed deployments |
 | `system-manager` (overlay) | nixos-26.05 | failed service or Userborn restarts fail activation | upstream activation reports those failures |
