@@ -4,13 +4,13 @@
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
     # Comin and System Manager build against homelab's stable release.
-    nixpkgs-stable.url = "github:NixOS/nixpkgs/nixos-26.05";
+    nixpkgs-stable.url = "github:NixOS/nixpkgs/nixos-26.11";
     comin = {
       url = "github:nlewo/comin/fdc631cb98a9416440f9571205e1a3ce70178c4b";
       inputs.nixpkgs.follows = "nixpkgs-stable";
     };
     system-manager = {
-      url = "github:numtide/system-manager/release-26.05";
+      url = "github:numtide/system-manager/release-26.11";
       inputs.nixpkgs.follows = "nixpkgs-stable";
     };
   };

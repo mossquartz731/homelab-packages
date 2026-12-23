@@ -6,12 +6,12 @@ Cached builds of upstream packages exposed as a Nix flake. Each patch stays here
 |---|---|---|---|
 | `atlantis` | nixpkgs, x86_64 | `--pending-apply-status` clears stale GitHub success before a project plan | upstream invalidates the previous GitHub apply before replanning |
 | `atlantis` | GitHub, approved PRs | A repository owner’s explicit `apply -p` can proceed before CI passes. Other callers see the blocking checks and their states. Plan checks, policy checks and merge protection remain in force. | upstream supports [owner-aware apply](https://github.com/runatlantis/atlantis/issues/4116) and [named blockers](https://github.com/runatlantis/atlantis/issues/7315) |
-| `gitea` | nixpkgs, unpatched | Gitea 28.5.0 and its security fixes, which nixos-26.05 does not ship yet | the stable channel carries 28.5.0 or newer |
-| `comin` | nixos-26.05, x86_64 and aarch64 | protect active builds and queued rollbacks | upstream preserves in-flight generations and compares completed deployments |
-| `system-manager` (overlay) | nixos-26.05 | failed service or Userborn restarts fail activation | upstream activation reports those failures |
+| `gitea` | nixpkgs, unpatched | Gitea 28.5.0 and its security fixes, which nixos-26.05 does not ship | consumers have moved to nixos-26.11, which carries 28.5.0 |
+| `comin` | nixos-26.11, x86_64 and aarch64 | protect active builds and queued rollbacks | upstream preserves in-flight generations and compares completed deployments |
+| `system-manager` (overlay) | nixos-26.11 | failed service or Userborn restarts fail activation | upstream activation reports those failures |
 | `gitea-runner` | Gitea's official static binary, not built | the 6.x runner, which nixpkgs does not ship yet | nixpkgs carries the 6.x line |
 | `openbao-plugin-secrets-github` | the project's official static binary, not built | the OpenBao GitHub App token plugin, which nixpkgs lacks | nixpkgs packages the plugin |
-| `netdata` | nixos-26.05, x86_64 | Prebuilt Nixpkgs `netdataCloud` for the Proxmox profiles | A trusted cache provides the same variant |
+| `netdata` | nixos-26.11, x86_64 | Prebuilt Nixpkgs `netdataCloud` for the Proxmox profiles | A trusted cache provides the same variant |
 
 The Netdata Agent includes its original dashboard bundle and license notices. The dashboard's [NCUL1 terms](https://app.netdata.cloud/LICENSE.txt) apply to use with Netdata. The corresponding Agent source and build patches are identified by the Netdata recipe at the `nixpkgs-stable` revision in [`flake.lock`](flake.lock).
 
