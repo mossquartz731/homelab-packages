@@ -1,0 +1,298 @@
+diff --git a/server/events/apply_command_runner.go b/server/events/apply_command_runner.go
+index 002efa3..bbd551a 100644
+--- a/server/events/apply_command_runner.go
++++ b/server/events/apply_command_runner.go
+@@ -85,0 +86,15 @@ type ApplyCommandRunner struct {
++// An explicit GitHub comment identifies the caller. The PR author, planner,
++// API caller and automated commands never confer the repository owner's authority.
++func allowOwnerApply(ctx *command.Context, cmd *CommentCommand, projects []command.ProjectContext) {
++	repo := ctx.Pull.BaseRepo
++	if ctx.API || ctx.Trigger != command.CommentTrigger || cmd.Name != command.Apply ||
++		cmd.ProjectName == "" || len(projects) != 1 || projects[0].ProjectName != cmd.ProjectName ||
++		repo.VCSHost.Type != models.Github || repo.Owner == "" || ctx.User.Username != repo.Owner ||
++		!ctx.PullRequestStatus.ApprovalStatus.IsApproved || !ctx.PullRequestStatus.MergeableStatus.OwnerMaySkipCI {
++		return
++	}
++	// Only the named apply may proceed. Leave the PR's merge status intact.
++	projects[0].PullReqStatus.MergeableStatus.IsMergeable = true
++	cmd.AutoMergeDisabled = true
++}
++
+@@ -229,0 +245 @@ func (a *ApplyCommandRunner) Run(ctx *command.Context, cmd *CommentCommand) {
++	allowOwnerApply(ctx, cmd, projectCmds)
+diff --git a/server/events/models/models.go b/server/events/models/models.go
+index fbaa9e6..96cd2ff 100644
+--- a/server/events/models/models.go
++++ b/server/events/models/models.go
+@@ -209 +209,3 @@ type MergeableStatus struct {
+-	IsMergeable bool
++	// Only GitHub can establish this, after checking review and the plan.
++	OwnerMaySkipCI bool
++	IsMergeable    bool
+diff --git a/server/events/owner_ci_test.go b/server/events/owner_ci_test.go
+new file mode 100644
+index 0000000..ebe3825
+--- /dev/null
++++ b/server/events/owner_ci_test.go
+@@ -0,0 +1,44 @@
++package events
++
++import (
++	"testing"
++
++	"github.com/runatlantis/atlantis/server/events/command"
++	"github.com/runatlantis/atlantis/server/events/models"
++)
++
++func TestOwnerApply(t *testing.T) {
++	for _, tc := range []struct {
++		name string
++		edit func(*command.Context, *CommentCommand)
++		want bool
++	}{
++		{"owner", func(*command.Context, *CommentCommand) {}, true},
++		{"owner authored PR but agent commented", func(c *command.Context, _ *CommentCommand) { c.Pull.Author = "owner"; c.User.Username = "agent" }, false},
++		{"api", func(c *command.Context, _ *CommentCommand) { c.API = true }, false},
++		{"automatic", func(c *command.Context, _ *CommentCommand) { c.Trigger = command.AutoTrigger }, false},
++		{"other VCS", func(c *command.Context, _ *CommentCommand) { c.Pull.BaseRepo.VCSHost.Type = models.Gitlab }, false},
++		{"no approval", func(c *command.Context, _ *CommentCommand) { c.PullRequestStatus.ApprovalStatus.IsApproved = false }, false},
++		{"non-CI refusal", func(c *command.Context, _ *CommentCommand) {
++			c.PullRequestStatus.MergeableStatus.OwnerMaySkipCI = false
++		}, false},
++		{"other project", func(_ *command.Context, cmd *CommentCommand) { cmd.ProjectName = "other" }, false},
++		{"apply all", func(_ *command.Context, cmd *CommentCommand) { cmd.ProjectName = "" }, false},
++		{"import", func(_ *command.Context, cmd *CommentCommand) { cmd.Name = command.Import }, false},
++		{"state removal", func(_ *command.Context, cmd *CommentCommand) { cmd.Name = command.State }, false},
++	} {
++		t.Run(tc.name, func(t *testing.T) {
++			ctx := command.Context{User: models.User{Username: "owner"}, Trigger: command.CommentTrigger,
++				Pull:              models.PullRequest{Num: 1, Author: "agent", BaseRepo: models.Repo{Owner: "owner", VCSHost: models.VCSHost{Type: models.Github}}},
++				PullRequestStatus: models.PullReqStatus{ApprovalStatus: models.ApprovalStatus{IsApproved: true}, MergeableStatus: models.MergeableStatus{OwnerMaySkipCI: true}}}
++			cmd := CommentCommand{Name: command.Apply, ProjectName: "service"}
++			tc.edit(&ctx, &cmd)
++			projects := []command.ProjectContext{{ProjectName: "service", PullReqStatus: ctx.PullRequestStatus, ApplyRequirements: []string{"approved", "mergeable"}}}
++			allowOwnerApply(&ctx, &cmd, projects)
++			failure, err := (&DefaultCommandRequirementHandler{}).ValidateApplyProject("", projects[0])
++			if err != nil || (failure == "") != tc.want || ctx.PullRequestStatus.MergeableStatus.IsMergeable || cmd.AutoMergeDisabled != tc.want {
++				t.Fatalf("allow=%v failure=%q err=%v autoMergeDisabled=%v", tc.want, failure, err, cmd.AutoMergeDisabled)
++			}
++		})
++	}
++}
+diff --git a/server/events/vcs/github/check_blocker_test.go b/server/events/vcs/github/check_blocker_test.go
+new file mode 100644
+index 0000000..6d4b701
+--- /dev/null
++++ b/server/events/vcs/github/check_blocker_test.go
+@@ -0,0 +1,15 @@
++package github
++
++import (
++	"testing"
++)
++
++func TestRequiredCheckBlocker(t *testing.T) {
++	queued := CheckRun{Name: "Issue association", Status: "QUEUED"}.Copy()
++	if got := expectedCheckBlocker(queued.Name, []CheckRun{queued}, nil); got != "QUEUED" {
++		t.Fatalf("queued check reported as %q", got)
++	}
++	if got := expectedCheckBlocker("Lint & Validate", []CheckRun{queued}, nil); got != "MISSING" {
++		t.Fatalf("missing check reported as %q", got)
++	}
++}
+diff --git a/server/events/vcs/github/client.go b/server/events/vcs/github/client.go
+index 89ab6cf..2009b34 100644
+--- a/server/events/vcs/github/client.go
++++ b/server/events/vcs/github/client.go
+@@ -576,0 +577 @@ type CheckRun struct {
++	Status     githubv4.String
+@@ -585,0 +587 @@ func (original CheckRun) Copy() CheckRun {
++		Status:     original.Status,
+@@ -705,0 +708 @@ func (g *Client) GetPullRequestMergeabilityInfo(
++							Oid               githubv4.String
+@@ -775,0 +779,5 @@ pagination:
++		if string(query.Repository.PullRequest.Commits.Nodes[0].Commit.Oid) != pull.GetHead().GetSHA() {
++			err = errors.New("pull request head changed while reading required checks")
++			break pagination
++		}
++
+@@ -829,6 +837,11 @@ func CheckSuitePassed(checkSuite CheckSuite) bool {
+-func CheckRunPassed(checkRun CheckRun) bool {
+-	return checkRun.Conclusion == "SUCCESS" || checkRun.Conclusion == "SKIPPED" || checkRun.Conclusion == "NEUTRAL"
+-}
+-
+-func StatusContextPassed(statusContext StatusContext, vcsstatusname string) bool {
+-	return statusContext.State == "SUCCESS"
++func checkBlocker(run CheckRun) string {
++	switch run.Conclusion {
++	case "SUCCESS", "SKIPPED", "NEUTRAL":
++		return ""
++	case "":
++		if run.Status == "" {
++			return "PENDING"
++		}
++		return string(run.Status)
++	}
++	return string(run.Conclusion)
+@@ -837 +850 @@ func StatusContextPassed(statusContext StatusContext, vcsstatusname string) bool
+-func ExpectedCheckPassed(expectedContext githubv4.String, checkRuns []CheckRun, statusContexts []StatusContext, vcsstatusname string) bool {
++func expectedCheckBlocker(expectedContext githubv4.String, checkRuns []CheckRun, statusContexts []StatusContext) string {
+@@ -849 +862 @@ func ExpectedCheckPassed(expectedContext githubv4.String, checkRuns []CheckRun,
+-			return CheckRunPassed(checkRun)
++			return checkBlocker(checkRun)
+@@ -858 +871 @@ func ExpectedCheckPassed(expectedContext githubv4.String, checkRuns []CheckRun,
+-		return CheckRunPassed(*latestCheckRun)
++		return checkBlocker(*latestCheckRun)
+@@ -863 +876,7 @@ func ExpectedCheckPassed(expectedContext githubv4.String, checkRuns []CheckRun,
+-			return StatusContextPassed(statusContext, vcsstatusname)
++			if statusContext.State == "SUCCESS" {
++				return ""
++			}
++			if statusContext.State == "" {
++				return "PENDING"
++			}
++			return string(statusContext.State)
+@@ -867 +886 @@ func ExpectedCheckPassed(expectedContext githubv4.String, checkRuns []CheckRun,
+-	return false
++	return "MISSING"
+@@ -899,2 +918,2 @@ func (g *Client) ExpectedWorkflowPassed(expectedWorkflow WorkflowFileReference,
+-// IsMergeableMinusApply checks review decision (which takes into account CODEOWNERS) and required checks for PR (excluding the atlantis apply check).
+-func (g *Client) IsMergeableMinusApply(logger logging.SimpleLogging, repo models.Repo, pull *github.PullRequest, vcsstatusname string, ignoreVCSStatusNames []string) (bool, error) {
++// Report the requirements GitHub is still waiting for, excluding Atlantis apply itself.
++func (g *Client) mergeabilityMinusApply(logger logging.SimpleLogging, repo models.Repo, pull *github.PullRequest, vcsstatusname string, ignoreVCSStatusNames []string) (models.MergeableStatus, error) {
+@@ -902 +921 @@ func (g *Client) IsMergeableMinusApply(logger logging.SimpleLogging, repo models
+-		return false, errors.New("pull request number is nil")
++		return models.MergeableStatus{}, errors.New("pull request number is nil")
+@@ -906 +925 @@ func (g *Client) IsMergeableMinusApply(logger logging.SimpleLogging, repo models
+-		return false, err
++		return models.MergeableStatus{}, err
+@@ -916 +935 @@ func (g *Client) IsMergeableMinusApply(logger logging.SimpleLogging, repo models
+-		return false, nil
++		return models.MergeableStatus{Reason: "required review: " + string(reviewDecision)}, nil
+@@ -920 +939 @@ func (g *Client) IsMergeableMinusApply(logger logging.SimpleLogging, repo models
+-		return false, nil
++		return models.MergeableStatus{Reason: "required review: REVIEW_REQUIRED"}, nil
+@@ -926,0 +946,3 @@ func (g *Client) IsMergeableMinusApply(logger logging.SimpleLogging, repo models
++	var blockers []string
++	ownerMaySkipCI := reviewDecision == "APPROVED" && pull.GetMergeable() &&
++		expectedCheckBlocker(githubv4.String(vcsstatusname+"/plan"), checkRuns, statusContexts) == ""
+@@ -932,3 +954,8 @@ func (g *Client) IsMergeableMinusApply(logger logging.SimpleLogging, repo models
+-		if !slices.Contains(ignoreVCSStatusNames, GetVCSStatusNameFromRequiredCheck(requiredCheck)) && !ExpectedCheckPassed(requiredCheck, checkRuns, statusContexts, vcsstatusname) {
+-			logger.Debug("%s: Expected Required Check: %s VCS Status Name: %s Ignore VCS Status Names: %s", notMergeablePrefix, requiredCheck, vcsstatusname, ignoreVCSStatusNames)
+-			return false, nil
++		if slices.Contains(ignoreVCSStatusNames, GetVCSStatusNameFromRequiredCheck(requiredCheck)) {
++			continue
++		}
++		if state := expectedCheckBlocker(requiredCheck, checkRuns, statusContexts); state != "" {
++			if GetVCSStatusNameFromRequiredCheck(requiredCheck) == vcsstatusname {
++				ownerMaySkipCI = false
++			}
++			blockers = append(blockers, fmt.Sprintf("%s [%s]", requiredCheck, state))
+@@ -940 +967 @@ func (g *Client) IsMergeableMinusApply(logger logging.SimpleLogging, repo models
+-			return false, err
++			return models.MergeableStatus{}, err
+@@ -943,2 +970 @@ func (g *Client) IsMergeableMinusApply(logger logging.SimpleLogging, repo models
+-			logger.Debug("%s: Expected Required Workflow: RepositoryId: %d Path: %s", notMergeablePrefix, requiredWorkflow.RepositoryId, requiredWorkflow.Path)
+-			return false, nil
++			blockers = append(blockers, fmt.Sprintf("%s [NOT_PASSED]", requiredWorkflow.Path))
+@@ -947,2 +973,8 @@ func (g *Client) IsMergeableMinusApply(logger logging.SimpleLogging, repo models
+-
+-	return true, nil
++	if len(blockers) == 0 {
++		return models.MergeableStatus{IsMergeable: true}, nil
++	}
++	sort.Strings(blockers)
++	return models.MergeableStatus{
++		OwnerMaySkipCI: ownerMaySkipCI,
++		Reason:         "required checks: " + strings.Join(slices.Compact(blockers), ", "),
++	}, nil
+@@ -990 +1022 @@ func (g *Client) PullIsMergeable(logger logging.SimpleLogging, repo models.Repo,
+-			isMergeableMinusApply, err := g.IsMergeableMinusApply(logger, repo, githubPR, vcsstatusname, ignoreVCSStatusNames)
++			status, err := g.mergeabilityMinusApply(logger, repo, githubPR, vcsstatusname, ignoreVCSStatusNames)
+@@ -994,4 +1026,2 @@ func (g *Client) PullIsMergeable(logger logging.SimpleLogging, repo models.Repo,
+-			if isMergeableMinusApply {
+-				return models.MergeableStatus{
+-					IsMergeable: true,
+-				}, nil
++			if pull.HeadCommit == "" || githubPR.GetHead().GetSHA() != pull.HeadCommit {
++				status.OwnerMaySkipCI = false
+@@ -999,4 +1029 @@ func (g *Client) PullIsMergeable(logger logging.SimpleLogging, repo models.Repo,
+-			return models.MergeableStatus{
+-				IsMergeable: false,
+-				Reason:      "PR is in state blocked, and cannot bypass mergeable requirements",
+-			}, nil
++			return status, nil
+diff --git a/server/events/vcs/github/client_test.go b/server/events/vcs/github/client_test.go
+index 06cfc16..35f3a6d 100644
+--- a/server/events/vcs/github/client_test.go
++++ b/server/events/vcs/github/client_test.go
+@@ -912 +912 @@ func TestClient_PullIsMergeableWithAllowMergeableBypassApply(t *testing.T) {
+-				Reason:      "PR is in state blocked, and cannot bypass mergeable requirements",
++				Reason:      "required review: REVIEW_REQUIRED",
+@@ -1011,2 +1011,3 @@ func TestClient_PullIsMergeableWithAllowMergeableBypassApply(t *testing.T) {
+-				IsMergeable: false,
+-				Reason:      "PR is in state blocked, and cannot bypass mergeable requirements",
++				IsMergeable:    false,
++				Reason:         "required checks: my-required-expected-check [PENDING]",
++				OwnerMaySkipCI: true,
+@@ -1052,2 +1053,3 @@ func TestClient_PullIsMergeableWithAllowMergeableBypassApply(t *testing.T) {
+-				IsMergeable: false,
+-				Reason:      "PR is in state blocked, and cannot bypass mergeable requirements",
++				IsMergeable:    false,
++				Reason:         "required checks: my-required-expected-check [MISSING]",
++				OwnerMaySkipCI: true,
+@@ -1061,2 +1063,3 @@ func TestClient_PullIsMergeableWithAllowMergeableBypassApply(t *testing.T) {
+-				IsMergeable: false,
+-				Reason:      "PR is in state blocked, and cannot bypass mergeable requirements",
++				IsMergeable:    false,
++				Reason:         "required checks: my-required-expected-check [FAILED]",
++				OwnerMaySkipCI: true,
+@@ -1078,2 +1081,3 @@ func TestClient_PullIsMergeableWithAllowMergeableBypassApply(t *testing.T) {
+-				IsMergeable: false,
+-				Reason:      "PR is in state blocked, and cannot bypass mergeable requirements",
++				IsMergeable:    false,
++				Reason:         "required checks: my-required-expected-check [MISSING]",
++				OwnerMaySkipCI: true,
+@@ -1087,2 +1091,3 @@ func TestClient_PullIsMergeableWithAllowMergeableBypassApply(t *testing.T) {
+-				IsMergeable: false,
+-				Reason:      "PR is in state blocked, and cannot bypass mergeable requirements",
++				IsMergeable:    false,
++				Reason:         "required checks: my-required-expected-check [FAILED]",
++				OwnerMaySkipCI: true,
+@@ -1112,2 +1117,3 @@ func TestClient_PullIsMergeableWithAllowMergeableBypassApply(t *testing.T) {
+-				IsMergeable: false,
+-				Reason:      "PR is in state blocked, and cannot bypass mergeable requirements",
++				IsMergeable:    false,
++				Reason:         "required checks: .github/workflows/my-required-workflow.yaml [NOT_PASSED]",
++				OwnerMaySkipCI: true,
+@@ -1121,2 +1127,3 @@ func TestClient_PullIsMergeableWithAllowMergeableBypassApply(t *testing.T) {
+-				IsMergeable: false,
+-				Reason:      "PR is in state blocked, and cannot bypass mergeable requirements",
++				IsMergeable:    false,
++				Reason:         "required checks: .github/workflows/my-required-workflow.yaml [NOT_PASSED]",
++				OwnerMaySkipCI: true,
+@@ -1130,2 +1137,3 @@ func TestClient_PullIsMergeableWithAllowMergeableBypassApply(t *testing.T) {
+-				IsMergeable: false,
+-				Reason:      "PR is in state blocked, and cannot bypass mergeable requirements",
++				IsMergeable:    false,
++				Reason:         "required checks: .github/workflows/my-required-workflow.yaml [NOT_PASSED]",
++				OwnerMaySkipCI: true,
+@@ -1163,2 +1171,3 @@ func TestClient_PullIsMergeableWithAllowMergeableBypassApply(t *testing.T) {
+-				IsMergeable: false,
+-				Reason:      "PR is in state blocked, and cannot bypass mergeable requirements",
++				IsMergeable:    false,
++				Reason:         "required checks: .github/workflows/my-required-workflow.yaml [NOT_PASSED]",
++				OwnerMaySkipCI: true,
+@@ -1182 +1191 @@ func TestClient_PullIsMergeableWithAllowMergeableBypassApply(t *testing.T) {
+-				Reason:      "PR is in state blocked, and cannot bypass mergeable requirements",
++				Reason:      "required review: REVIEW_REQUIRED",
+@@ -1215 +1224,4 @@ func TestClient_PullIsMergeableWithAllowMergeableBypassApply(t *testing.T) {
+-			prMergeableStatusJSON := string(jsBytes)
++			var githubPR struct{ Head struct{ SHA string } }
++			Ok(t, json.Unmarshal([]byte(prJSON), &githubPR))
++			head := githubPR.Head.SHA
++			prMergeableStatusJSON := strings.Replace(string(jsBytes), `"commit": {`, `"commit": {"oid":"`+head+`",`, 1)
+@@ -1272 +1284,2 @@ func TestClient_PullIsMergeableWithAllowMergeableBypassApply(t *testing.T) {
+-					Num: 1,
++					Num:        1,
++					HeadCommit: head,
