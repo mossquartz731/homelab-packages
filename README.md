@@ -19,4 +19,4 @@ Everything stays pinned: nothing here updates on its own. Each recipe asserts th
 
 | Workflow | When | What |
 |---|---|---|
-| Build | push, pull request | `nix flake check` on x86_64 and aarch64 builds and tests every package |
+| Build | push, pull request | `nix flake check` on x86_64 and aarch64 builds and tests every package. Only runs on `main` upload to the cache |
