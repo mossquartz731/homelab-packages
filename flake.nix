@@ -36,9 +36,7 @@
       overlays.system-manager = import ./pkgs/system-manager;
 
       packages.x86_64-linux = {
-        coreos-installer = nixpkgs-stable.legacyPackages.x86_64-linux.callPackage ./pkgs/coreos-installer.nix { };
         atlantis = pkgs.callPackage ./pkgs/atlantis { };
-        gitea = pkgs.gitea;
         comin = cominFor "x86_64-linux";
         system-manager = systemManagerFor "x86_64-linux";
         gitea-runner = giteaRunnerFor "x86_64-linux";
