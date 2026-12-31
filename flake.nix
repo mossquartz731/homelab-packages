@@ -13,9 +13,14 @@
       url = "github:numtide/system-manager/release-26.11";
       inputs.nixpkgs.follows = "nixpkgs-stable";
     };
+    # Consumers take the module from this input too, so it matches the program built here.
+    sops-nix = {
+      url = "github:Mic92/sops-nix";
+      inputs.nixpkgs.follows = "nixpkgs-stable";
+    };
   };
 
-  outputs = { self, nixpkgs, nixpkgs-stable, comin, system-manager }:
+  outputs = { self, nixpkgs, nixpkgs-stable, comin, system-manager, sops-nix }:
     let
       pkgs = nixpkgs.legacyPackages.x86_64-linux;
       netdataPkgs = import nixpkgs-stable {
@@ -28,23 +33,41 @@
       openbaoPluginFor = system:
         nixpkgs-stable.legacyPackages.${system}.callPackage ./pkgs/openbao-plugin-secrets-github { };
       systemManagerFor = system:
-        (import nixpkgs-stable { inherit system; overlays = [ self.overlays.system-manager ]; }).callPackage
+        (import nixpkgs-stable { inherit system; overlays = [ (import ./pkgs/system-manager) ]; }).callPackage
           "${system-manager}/package.nix" { };
+      userbornFor = system:
+        (import "${system-manager.inputs.userborn}/nix/packages" {
+          pkgs = nixpkgs-stable.legacyPackages.${system};
+        }).userborn;
+      sopsInstallSecretsFor = system:
+        (import sops-nix { pkgs = nixpkgs-stable.legacyPackages.${system}; }).sops-install-secrets;
     in
     {
-      # System Manager's library builds its own package, so homelab patches it through this overlay.
-      overlays.system-manager = import ./pkgs/system-manager;
+      # System Manager's library builds its own package. This overlay hands it the one built here,
+      # so a consumer on another nixpkgs revision still downloads it.
+      overlays.system-manager = _final: prev: {
+        rustPlatform = prev.rustPlatform // {
+          buildRustPackage = args:
+            let package = prev.rustPlatform.buildRustPackage args;
+            in if (package.pname or null) == "system-manager"
+            then self.packages.${prev.stdenv.hostPlatform.system}.system-manager
+            else package;
+        };
+      };
 
       packages.x86_64-linux = {
         atlantis = pkgs.callPackage ./pkgs/atlantis { };
         comin = cominFor "x86_64-linux";
         system-manager = systemManagerFor "x86_64-linux";
+        userborn = userbornFor "x86_64-linux";
+        sops-install-secrets = sopsInstallSecretsFor "x86_64-linux";
         gitea-runner = giteaRunnerFor "x86_64-linux";
         openbao-plugin-secrets-github = openbaoPluginFor "x86_64-linux";
         netdata = netdataPkgs.netdataCloud;
       };
       packages.aarch64-linux = {
         comin = cominFor "aarch64-linux";
+        sops-install-secrets = sopsInstallSecretsFor "aarch64-linux";
         gitea-runner = giteaRunnerFor "aarch64-linux";
         openbao-plugin-secrets-github = openbaoPluginFor "aarch64-linux";
       };
