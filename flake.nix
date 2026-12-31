@@ -23,8 +23,7 @@
         config.allowUnfreePredicate = package: nixpkgs-stable.lib.getName package == "netdata";
       };
       cominFor = system: import ./pkgs/comin comin.packages.${system}.default;
-      # Official release binaries, downloaded rather than built.
-      giteaRunnerFor = system: nixpkgs-stable.legacyPackages.${system}.callPackage ./pkgs/gitea-runner { };
+      # Official release binary, downloaded rather than built.
       openbaoPluginFor = system:
         nixpkgs-stable.legacyPackages.${system}.callPackage ./pkgs/openbao-plugin-secrets-github { };
       systemManagerFor = system:
@@ -39,21 +38,17 @@
         atlantis = pkgs.callPackage ./pkgs/atlantis { };
         comin = cominFor "x86_64-linux";
         system-manager = systemManagerFor "x86_64-linux";
-        gitea-runner = giteaRunnerFor "x86_64-linux";
         openbao-plugin-secrets-github = openbaoPluginFor "x86_64-linux";
         netdata = netdataPkgs.netdataCloud;
       };
       packages.aarch64-linux = {
         comin = cominFor "aarch64-linux";
-        gitea-runner = giteaRunnerFor "aarch64-linux";
         openbao-plugin-secrets-github = openbaoPluginFor "aarch64-linux";
       };
 
-      # gitea.com refuses GitHub-hosted runners, so the Gitea runner's download
-      # is only evaluated here; homelab's machines fetch it.
       checks = builtins.mapAttrs (
         system: packages:
-        removeAttrs packages [ "gitea-runner" ]
+        packages
         // nixpkgs-stable.lib.optionalAttrs (system == "x86_64-linux") {
           netdata-license = netdataPkgs.runCommand "netdata-dashboard-license" { } ''
             dashboard=${packages.netdata}/share/netdata/web/v3
