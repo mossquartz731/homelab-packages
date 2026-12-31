@@ -120,13 +120,10 @@ index 0000000..98f2a73
 +	}
 +}
 diff --git a/internal/deployer/deployer.go b/internal/deployer/deployer.go
-index 6d5abd1..08ba772 100644
+index 6d5abd1..6513776 100644
 --- a/internal/deployer/deployer.go
 +++ b/internal/deployer/deployer.go
-@@ -161,11 +161,23 @@ func (d *Deployer) Resume() {
- }
- 
- func (d *Deployer) IsAlreadyDeployed(generation *protobuf.Generation, operation string) bool {
+@@ -163,0 +164,9 @@ func (d *Deployer) IsAlreadyDeployed(generation *protobuf.Generation, operation
 +	d.mu.Lock()
 +	defer d.mu.Unlock()
 +	return d.isAlreadyDeployed(generation, operation)
@@ -136,63 +133,31 @@ index 6d5abd1..08ba772 100644
 +	if d.isDeploying.Load() || d.GenerationToDeploy != nil {
 +		return false
 +	}
- 	previous := d.deployment.Load()
- 	if previous == nil {
- 		logrus.Infof("deployer: no previous deployment found for generation %s", generation.Uuid)
- 		return false
- 	}
+@@ -168,0 +178,3 @@ func (d *Deployer) IsAlreadyDeployed(generation *protobuf.Generation, operation
 +	if previous.Status != store.StatusToString(store.Done) {
 +		return false
 +	}
- 	if generation.OutPath != previous.Generation.OutPath {
- 		logrus.Infof("deployer: out path %s differs from previous out path %s for generation %s", generation.OutPath, previous.Generation.OutPath, generation.Uuid)
- 		return false
-@@ -191,10 +203,14 @@ func (d *Deployer) Submit(generation *protobuf.Generation, operation string, for
- 	d.mu.Lock()
- 	defer d.mu.Unlock()
- 
+@@ -194 +206,2 @@ func (d *Deployer) Submit(generation *protobuf.Generation, operation string, for
 -	if force || !d.IsAlreadyDeployed(generation, operation) {
 +	if force || !d.isAlreadyDeployed(generation, operation) {
 +		pending := d.GenerationToDeploy != nil
- 		d.GenerationToDeploy = generation
- 		d.Operation = operation
- 		d.Reason = reason
+@@ -197,0 +211,3 @@ func (d *Deployer) Submit(generation *protobuf.Generation, operation string, for
 +		if pending {
 +			return
 +		}
- 		select {
- 		case d.generationAvailableCh <- struct{}{}:
- 		default:
-@@ -219,15 +235,16 @@ func (d *Deployer) Run(ctx context.Context) {
- 			d.mu.Lock()
- 			g := d.GenerationToDeploy
- 			operationSubmitted := d.Operation
+@@ -221,0 +238 @@ func (d *Deployer) Run(ctx context.Context) {
 +			reason := d.Reason
- 			d.GenerationToDeploy = nil
+@@ -222,0 +240 @@ func (d *Deployer) Run(ctx context.Context) {
 +			d.isDeploying.Store(true)
- 			d.mu.Unlock()
- 			logrus.Infof("deployer: deploying generation %s with the submitted operation %s", g.Uuid, operationSubmitted)
- 			booted, current := utils.GetBootedAndCurrentStorepaths()
+@@ -226 +244 @@ func (d *Deployer) Run(ctx context.Context) {
 -			dpl := d.store.NewDeployment(g, operationSubmitted, d.Reason, booted, current)
 +			dpl := d.store.NewDeployment(g, operationSubmitted, reason, booted, current)
- 			operationComputed := dpl.Operation
- 			d.mu.Lock()
- 			d.deployment.Store(dpl)
+@@ -230 +247,0 @@ func (d *Deployer) Run(ctx context.Context) {
 -			d.isDeploying.Store(true)
- 			d.mu.Unlock()
- 			if err := d.store.DeploymentStarted(dpl.Uuid, booted, current); err != nil {
- 				logrus.Errorf("deployer: could not update the deployment %s in the store", dpl.Uuid)
-@@ -263,8 +280,10 @@ func (d *Deployer) Run(ctx context.Context) {
- 				}
- 			}
- 
+@@ -265,0 +283 @@ func (d *Deployer) Run(ctx context.Context) {
 +			d.mu.Lock()
- 			d.isDeploying.Store(false)
- 			d.deployment.Store(deployment)
+@@ -267,0 +286 @@ func (d *Deployer) Run(ctx context.Context) {
 +			d.mu.Unlock()
- 			d.DeploymentDoneCh <- d.Deployment()
- 		}
- 	}()
 diff --git a/internal/deployer/queued_deployment_test.go b/internal/deployer/queued_deployment_test.go
 new file mode 100644
 index 0000000..7db16a3
@@ -307,15 +272,9 @@ diff --git a/internal/store/deployment.go b/internal/store/deployment.go
 index d85aeb6..9ad263d 100644
 --- a/internal/store/deployment.go
 +++ b/internal/store/deployment.go
-@@ -215,7 +215,7 @@ func (s *Store) GetDeploymentProfilePaths() []string {
- 	s.mu.Lock()
- 	defer s.mu.Unlock()
- 	for _, d := range s.persisted.Deployments {
+@@ -218 +218 @@ func (s *Store) GetDeploymentProfilePaths() []string {
 -		if d.ProfilePath != "" {
 +		if d.ProfilePath != "" && !d.Gc {
- 			m[d.ProfilePath] = struct{}{}
- 		}
- 	}
 diff --git a/internal/store/deployment_profile_paths_test.go b/internal/store/deployment_profile_paths_test.go
 new file mode 100644
 index 0000000..1889a20
