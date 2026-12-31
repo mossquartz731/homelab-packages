@@ -77,6 +77,13 @@
       checks = builtins.mapAttrs (
         system: packages:
         removeAttrs packages [ "gitea-runner" ]
+        // {
+          # Run alone, the plugin only says what it is, which still proves this architecture's release starts.
+          openbao-plugin-starts = nixpkgs-stable.legacyPackages.${system}.runCommand "openbao-plugin-starts" { } ''
+            (${packages.openbao-plugin-secrets-github}/bin/openbao-plugin-secrets-github 2>&1 || true) \
+              | grep -F "This binary is a plugin" > "$out"
+          '';
+        }
         // nixpkgs-stable.lib.optionalAttrs (system == "x86_64-linux") {
           netdata-license = netdataPkgs.runCommand "netdata-dashboard-license" { } ''
             dashboard=${packages.netdata}/share/netdata/web/v3
