@@ -20,4 +20,4 @@ Everything stays pinned: nothing here updates on its own. Each recipe asserts th
 
 | Workflow | When | What |
 |---|---|---|
-| Build | push, pull request | `nix flake check` on x86_64 and aarch64 builds and tests every package. Only runs on `main` upload to the cache |
+| Build | push, pull request | `nix flake check` on x86_64 and aarch64 builds and tests every package. Only `main` uploads to the cache, because the `cachix` environment holds the token and admits no other branch |
