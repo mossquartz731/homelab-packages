@@ -8,6 +8,9 @@ _final: prev: {
       # renovate: datasource=github-releases depName=numtide/system-manager
       then assert package.version == "1.1.0"; package.overrideAttrs (old: {
         # A failed service or Userborn restart fails activation instead of reporting success.
+        # Remove once the followed release branch contains both
+        # https://github.com/numtide/system-manager/pull/551 and
+        # https://github.com/numtide/system-manager/pull/582, or equivalents.
         patches = (old.patches or [ ]) ++ [ ./system-manager-activation-errors.patch ];
       })
       else package;
