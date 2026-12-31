@@ -10,8 +10,11 @@ comin.overrideAttrs (oldAttrs: {
     # queued request replaces the pending one. Remove once upstream does both.
     # Upstream declined the failed case (nlewo/comin#219): to drop that part,
     # retry by hand with `comin deployment submit-latest`.
+    # The same patch stops garbage collected history records from keeping their
+    # system profile links, which are Nix GC roots and can fill a small disk.
+    # Remove that part once upstream's retention releases those profiles.
     ./comin-deployer-comparison.patch
   ];
   doCheck = true;
-  checkFlags = [ "-run=^(TestConfig|TestFetchReloadsTokenFile|TestDeployer(ComparesLatestCompletedDeployment|RestoredDeploymentComparison|QueuedRevertWins|ComparisonDuringActivation))$" ];
+  checkFlags = [ "-run=^(TestConfig|TestFetchReloadsTokenFile|TestDeploymentProfilePathsSkipGarbageCollected|TestDeployer(ComparesLatestCompletedDeployment|RestoredDeploymentComparison|QueuedRevertWins|ComparisonDuringActivation))$" ];
 })

@@ -1,3 +1,12 @@
+Two maintained changes to upstream Comin. Each goes when upstream covers it.
+
+1. Deployer: a failed or running activation does not count as deployed, and
+   the newest queued request replaces the pending one.
+2. Retention: GetDeploymentProfilePaths skips records marked gc. Upstream keeps
+   them as history, but their system profile links are Nix GC roots, so their
+   closures pile up and can fill a small root disk. Goes when upstream stops
+   protecting the profiles of garbage collected deployments.
+
 diff --git a/internal/deployer/current_deployment_test.go b/internal/deployer/current_deployment_test.go
 new file mode 100644
 index 0000000..98f2a73
@@ -159,8 +168,8 @@ index 6d5abd1..08ba772 100644
  			g := d.GenerationToDeploy
  			operationSubmitted := d.Operation
 +			reason := d.Reason
-+			d.isDeploying.Store(true)
  			d.GenerationToDeploy = nil
++			d.isDeploying.Store(true)
  			d.mu.Unlock()
  			logrus.Infof("deployer: deploying generation %s with the submitted operation %s", g.Uuid, operationSubmitted)
  			booted, current := utils.GetBootedAndCurrentStorepaths()
@@ -293,4 +302,64 @@ index 0000000..7db16a3
 +			t.Fatal("deployment did not finish")
 +		}
 +	}
++}
+diff --git a/internal/store/deployment.go b/internal/store/deployment.go
+index d85aeb6..9ad263d 100644
+--- a/internal/store/deployment.go
++++ b/internal/store/deployment.go
+@@ -215,7 +215,7 @@ func (s *Store) GetDeploymentProfilePaths() []string {
+ 	s.mu.Lock()
+ 	defer s.mu.Unlock()
+ 	for _, d := range s.persisted.Deployments {
+-		if d.ProfilePath != "" {
++		if d.ProfilePath != "" && !d.Gc {
+ 			m[d.ProfilePath] = struct{}{}
+ 		}
+ 	}
+diff --git a/internal/store/deployment_profile_paths_test.go b/internal/store/deployment_profile_paths_test.go
+new file mode 100644
+index 0000000..1889a20
+--- /dev/null
++++ b/internal/store/deployment_profile_paths_test.go
+@@ -0,0 +1,41 @@
++package store
++
++import (
++	"fmt"
++	"testing"
++
++	"github.com/nlewo/comin/internal/broker"
++	"github.com/nlewo/comin/pkg/protobuf"
++	"github.com/stretchr/testify/assert"
++	"github.com/stretchr/testify/require"
++)
++
++// The deployer keeps the system profile links returned here and removes the
++// others. Each link is a Nix GC root, so history-only records must not count.
++func TestDeploymentProfilePathsSkipGarbageCollected(t *testing.T) {
++	bk := broker.New()
++	bk.Start()
++	tmp := t.TempDir()
++	// The NixOS module defaults.
++	s, err := New(bk, tmp+"/state.json", tmp, 3, 3, 5, 12)
++	require.NoError(t, err)
++
++	booted, current := "out-1", "out-1"
++	for i := 1; i <= 30; i++ {
++		out := fmt.Sprintf("out-%d", i)
++		d := s.NewDeployment(&protobuf.Generation{OutPath: out}, "switch", "", booted, current)
++		require.NoError(t, s.DeploymentStarted(d.Uuid, booted, current))
++		current = out
++		require.NoError(t, s.DeploymentFinished(d.Uuid, nil, false, fmt.Sprintf("profile-%d", i), booted, current))
++	}
++
++	collected := 0
++	for _, d := range s.persisted.Deployments {
++		if d.Gc {
++			collected++
++		}
++	}
++	require.Positive(t, collected, "history must still hold garbage collected records")
++	// The booted deployment and the five newest ones.
++	assert.ElementsMatch(t, []string{"profile-1", "profile-26", "profile-27", "profile-28", "profile-29", "profile-30"}, s.GetDeploymentProfilePaths())
 +}
