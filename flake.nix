@@ -6,7 +6,7 @@
     # Comin and System Manager build against homelab's stable release.
     nixpkgs-stable.url = "github:NixOS/nixpkgs/nixos-26.11";
     comin = {
-      url = "github:nlewo/comin/fdc631cb98a9416440f9571205e1a3ce70178c4b";
+      url = "github:nlewo/comin/629625145c8a5d6b564323fe68fdad8a694fbb23";
       inputs.nixpkgs.follows = "nixpkgs-stable";
     };
     system-manager = {

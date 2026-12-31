@@ -1,21 +1,17 @@
 comin:
-let
-  # v0.15.0 still hardcodes 0.14.0 in its derivation and binary.
-  # renovate: datasource=github-releases depName=nlewo/comin
-  version = "0.15.0";
-in
-assert comin.version == "0.14.0";
+# The comin input follows upstream main for fixes that v0.15.0 lacks (bfcd14d,
+# 86771e4). Return it to a release tag once a release contains both.
+# Renovate raises this version when upstream releases; the assert then fails.
+# renovate: datasource=github-releases depName=nlewo/comin
+assert comin.version == "0.15.0";
 comin.overrideAttrs (oldAttrs: {
-  inherit version;
-  __intentionallyOverridingVersion = true;
-  ldflags = builtins.map (builtins.replaceStrings [ oldAttrs.version ] [ version ]) oldAttrs.ldflags;
   patches = (oldAttrs.patches or []) ++ [
-    # A commit fetched mid-build could be garbage-collected before
-    # evaluation, leaving the host stuck on its previous generation.
-    # Remove once upstream stops the running build before storing a new
-    # generation.
-    ./comin-generation-race.patch
+    # A failed or running activation does not count as deployed, and a newer
+    # queued request replaces the pending one. Remove once upstream does both.
+    # Upstream declined the failed case (nlewo/comin#219): to drop that part,
+    # retry by hand with `comin deployment submit-latest`.
+    ./comin-deployer-comparison.patch
   ];
   doCheck = true;
-  checkFlags = [ "-run=^(TestConfig|TestFetchReloadsTokenFile|TestManagerStopsBuildBeforeCreatingFetchedGeneration|TestDeployer(ComparesLatestCompletedDeployment|RestoredDeploymentComparison|QueuedRevertWins|ComparisonDuringActivation))$" ];
+  checkFlags = [ "-run=^(TestConfig|TestFetchReloadsTokenFile|TestDeployer(ComparesLatestCompletedDeployment|RestoredDeploymentComparison|QueuedRevertWins|ComparisonDuringActivation))$" ];
 })
