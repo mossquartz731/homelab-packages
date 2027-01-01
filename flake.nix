@@ -1,9 +1,7 @@
 {
-  description = "Homelab's patched builds of upstream packages";
+  description = "Prebuilt upstream packages for homelab";
 
   inputs = {
-    nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
-    # Comin and System Manager build against homelab's stable release.
     nixpkgs-stable.url = "github:NixOS/nixpkgs/nixos-26.11";
     # Upstream main, for bfcd14d and 86771e4; return to a release tag once one contains both.
     comin = {
@@ -21,9 +19,8 @@
     };
   };
 
-  outputs = { self, nixpkgs, nixpkgs-stable, comin, system-manager, sops-nix }:
+  outputs = { self, nixpkgs-stable, comin, system-manager, sops-nix }:
     let
-      pkgs = nixpkgs.legacyPackages.x86_64-linux;
       netdataPkgs = import nixpkgs-stable {
         system = "x86_64-linux";
         config.allowUnfreePredicate = package: nixpkgs-stable.lib.getName package == "netdata";
@@ -33,8 +30,7 @@
       openbaoPluginFor = system:
         nixpkgs-stable.legacyPackages.${system}.callPackage ./pkgs/openbao-plugin-secrets-github { };
       systemManagerFor = system:
-        (import nixpkgs-stable { inherit system; overlays = [ (import ./pkgs/system-manager) ]; }).callPackage
-          "${system-manager}/package.nix" { };
+        nixpkgs-stable.legacyPackages.${system}.callPackage "${system-manager}/package.nix" { };
       userbornFor = system:
         (import "${system-manager.inputs.userborn}/nix/packages" {
           pkgs = nixpkgs-stable.legacyPackages.${system};
@@ -56,7 +52,6 @@
       };
 
       packages.x86_64-linux = {
-        atlantis = pkgs.callPackage ./pkgs/atlantis { };
         comin = cominFor "x86_64-linux";
         system-manager = systemManagerFor "x86_64-linux";
         userborn = userbornFor "x86_64-linux";
