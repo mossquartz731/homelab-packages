@@ -28,8 +28,7 @@
         config.allowUnfreePredicate = package: nixpkgs-stable.lib.getName package == "netdata";
       };
       cominFor = system: import ./pkgs/comin comin.packages.${system}.default;
-      # Official release binaries, downloaded rather than built.
-      giteaRunnerFor = system: nixpkgs-stable.legacyPackages.${system}.callPackage ./pkgs/gitea-runner { };
+      # Official release binary, downloaded rather than built.
       openbaoPluginFor = system:
         nixpkgs-stable.legacyPackages.${system}.callPackage ./pkgs/openbao-plugin-secrets-github { };
       systemManagerFor = system:
@@ -61,22 +60,25 @@
         system-manager = systemManagerFor "x86_64-linux";
         userborn = userbornFor "x86_64-linux";
         sops-install-secrets = sopsInstallSecretsFor "x86_64-linux";
-        gitea-runner = giteaRunnerFor "x86_64-linux";
         openbao-plugin-secrets-github = openbaoPluginFor "x86_64-linux";
         netdata = netdataPkgs.netdataCloud;
       };
       packages.aarch64-linux = {
         comin = cominFor "aarch64-linux";
         sops-install-secrets = sopsInstallSecretsFor "aarch64-linux";
-        gitea-runner = giteaRunnerFor "aarch64-linux";
         openbao-plugin-secrets-github = openbaoPluginFor "aarch64-linux";
       };
 
-      # gitea.com refuses GitHub-hosted runners, so the Gitea runner's download
-      # is only evaluated here; homelab's machines fetch it.
       checks = builtins.mapAttrs (
         system: packages:
-        removeAttrs packages [ "gitea-runner" ]
+        packages
+        // {
+          # Run alone, the plugin only says what it is, which still proves this architecture's release starts.
+          openbao-plugin-starts = nixpkgs-stable.legacyPackages.${system}.runCommand "openbao-plugin-starts" { } ''
+            (${packages.openbao-plugin-secrets-github}/bin/openbao-plugin-secrets-github 2>&1 || true) \
+              | grep -F "This binary is a plugin" > "$out"
+          '';
+        }
         // nixpkgs-stable.lib.optionalAttrs (system == "x86_64-linux") {
           netdata-license = netdataPkgs.runCommand "netdata-dashboard-license" { } ''
             dashboard=${packages.netdata}/share/netdata/web/v3

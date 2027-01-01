@@ -10,7 +10,6 @@ Cached builds of upstream packages exposed as a Nix flake. Each patch stays here
 | `system-manager` | nixos-26.11, x86_64 | failed service or Userborn restarts fail activation. The overlay gives System Manager's library this build | upstream activation reports those failures |
 | `userborn` | the revision System Manager pins, x86_64 | unpatched, prebuilt so hosts do not compile it | a trusted cache provides it |
 | `sops-install-secrets` | `sops-nix`, x86_64 and aarch64 | unpatched, prebuilt so hosts do not compile it | a trusted cache provides it |
-| `gitea-runner` | Gitea's official static binary, not built | the 6.x runner, which nixpkgs does not ship yet | nixpkgs carries the 6.x line |
 | `openbao-plugin-secrets-github` | the project's official static binary, not built | the OpenBao GitHub App token plugin, which nixpkgs lacks | nixpkgs packages the plugin |
 | `netdata` | nixos-26.11, x86_64 | Prebuilt Nixpkgs `netdataCloud` for the Proxmox profiles | A trusted cache provides the same variant |
 
@@ -20,4 +19,4 @@ Everything stays pinned: nothing here updates on its own. Each recipe asserts th
 
 | Workflow | When | What |
 |---|---|---|
-| Build | push, pull request | `nix flake check` on x86_64 and aarch64 builds and tests every package. Only runs on `main` upload to the cache |
+| Build | push, pull request | `nix flake check` on x86_64 and aarch64 builds and tests every package. Only `main` uploads to the cache, because the `cachix` environment holds the token and admits no other branch |
