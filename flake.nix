@@ -5,6 +5,7 @@
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
     # Comin and System Manager build against homelab's stable release.
     nixpkgs-stable.url = "github:NixOS/nixpkgs/nixos-26.11";
+    # Upstream main, for bfcd14d and 86771e4; return to a release tag once one contains both.
     comin = {
       url = "github:nlewo/comin/629625145c8a5d6b564323fe68fdad8a694fbb23";
       inputs.nixpkgs.follows = "nixpkgs-stable";
@@ -27,7 +28,7 @@
         system = "x86_64-linux";
         config.allowUnfreePredicate = package: nixpkgs-stable.lib.getName package == "netdata";
       };
-      cominFor = system: import ./pkgs/comin comin.packages.${system}.default;
+      cominFor = system: comin.packages.${system}.default;
       # Official release binary, downloaded rather than built.
       openbaoPluginFor = system:
         nixpkgs-stable.legacyPackages.${system}.callPackage ./pkgs/openbao-plugin-secrets-github { };

@@ -6,7 +6,7 @@ Cached builds of upstream packages exposed as a Nix flake. Each patch stays here
 |---|---|---|---|
 | `atlantis` | nixpkgs, x86_64 | `--pending-apply-status` clears stale GitHub success before a project plan | upstream invalidates the previous GitHub apply before replanning |
 | `atlantis` | GitHub, approved PRs | A repository owner’s explicit `apply -p` can proceed before CI passes. Other callers see the blocking checks and their states. Plan checks, policy checks and merge protection remain in force. | upstream supports [owner-aware apply](https://github.com/runatlantis/atlantis/issues/4116) and [named blockers](https://github.com/runatlantis/atlantis/issues/7315) |
-| `comin` | nixos-26.11, x86_64 and aarch64 | upstream main, for fixes not yet released; only successful activations count as deployed, queued rollbacks win, and garbage collected history keeps no system profiles | upstream does all three; return to a release tag once one contains `bfcd14d` and `86771e4` |
+| `comin` | upstream main on nixos-26.11, x86_64 and aarch64 | unpatched, prebuilt so hosts do not compile it; main for fixes not yet released | a trusted cache provides it; return to a release tag once one contains `bfcd14d` and `86771e4` |
 | `system-manager` | nixos-26.11, x86_64 | failed service or Userborn restarts fail activation. The overlay gives System Manager's library this build | upstream activation reports those failures |
 | `userborn` | the revision System Manager pins, x86_64 | unpatched, prebuilt so hosts do not compile it | a trusted cache provides it |
 | `sops-install-secrets` | `sops-nix`, x86_64 and aarch64 | unpatched, prebuilt so hosts do not compile it | a trusted cache provides it |
